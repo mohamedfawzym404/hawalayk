@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1C9BEA">
-<meta name="description" content="حواليك — خدمات ومجتمع مدينتك. حساب حقيقي، خدمات، سوق، ورسايل.">
+<meta name="description" content="حواليك — خدمات ومجتمع مدينة الشهداء والمنوفية. حساب حقيقي، خدمات، سوق، ورسايل.">
 <title>حواليك — كل اللي محتاجه.. حواليك</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%231C9BEA'/%3E%3Cpath d='M12 19s6-5.4 6-9.4A6 6 0 1 0 6 9.6C6 13.6 12 19 12 19z' fill='white'/%3E%3C/svg%3E">
 <style>
@@ -348,6 +348,13 @@ const sb = supabase.createClient(SB_URL, SB_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
 });
 
+const AREAS = ['مدينة الشهداء','كفر عشما','عشما','العراقية','كفر الجلابطة','سلامون بحري','سلامون قبلي','دنشواي','أبوكلس','دناصور','أبشادي','ساحل الجوابر','دار جبل','زاوية الناعورة'];
+const DEFAULT_AREA = 'مدينة الشهداء';
+function areaOptions(sel, withAll) {
+  const list = (withAll ? ['كل المناطق'] : []).concat(AREAS);
+  return list.map((a) => '<option value="' + a + '"' + ((sel || DEFAULT_AREA) === a ? ' selected' : '') + '>' + a + '</option>').join('');
+}
+
 const S = { session: null, me: null, cats: [], stats: {}, route: { name: 'home', params: {} }, unread: 0, ready: false };
 
 const $ = (sel, root) => (root || document).querySelector(sel);
@@ -451,8 +458,10 @@ function parseRoute() {
 }
 
 const SCREENS = {};
+let ROUTE_SEQ = 0;
 async function route() {
   if (!S.ready) return;
+  const mySeq = ++ROUTE_SEQ;
   S.route = parseRoute();
   const r = S.route;
   const publicOk = ['auth'];
@@ -463,6 +472,7 @@ async function route() {
   try {
     await fn(r);
   } catch (e) {
+    if (mySeq !== ROUTE_SEQ) return;
     console.error(e);
     view().innerHTML = '<div class="pad"><div class="empty"><b>حصلت مشكلة في التحميل</b><p>' + esc(e.message || e) + '</p><button class="btn" onclick="location.reload()">حاول تاني</button></div></div>';
   }
@@ -509,7 +519,7 @@ function authForm(mode) {
     (isUp ? '<label class="label">الاسم بالكامل</label><input class="input" id="fName" placeholder="مثال: محمد فوزي" autocomplete="name">' : '') +
     '<label class="label">الإيميل</label><input class="input" id="fEmail" type="email" inputmode="email" placeholder="name@example.com" autocomplete="email" dir="ltr">' +
     '<label class="label">الباسورد</label><input class="input" id="fPass" type="password" placeholder="٦ حروف على الأقل" autocomplete="' + (isUp ? 'new-password' : 'current-password') + '" dir="ltr">' +
-    (isUp ? '<label class="label">المنطقة</label><input class="input" id="fArea" placeholder="مثال: وسط منوف" autocomplete="address-level2">' +
+    (isUp ? '<label class="label">المنطقة</label><select class="select" id="fArea">' + areaOptions(DEFAULT_AREA) + '</select>' +
             '<label class="label">رقم الموبايل (اختياري)</label><input class="input" id="fPhone" type="tel" inputmode="tel" placeholder="01xxxxxxxxx" dir="ltr">' : '') +
     '<button class="btn mt6" id="fGo">' + (isUp ? 'اعمل حساب' : 'دخول') + '</button>' +
     '<div class="err" id="fErr" hidden></div>' +
@@ -577,7 +587,7 @@ function friendlyAuthError(e) {
 SCREENS.home = async function () {
   const me = S.me || { full_name: '' };
   const firstName = (me.full_name || '').split(' ')[0] || 'يا صاحبي';
-  view().innerHTML = appbar('حواليك', 'كل اللي محتاجه.. حواليك',
+  view().innerHTML = appbar('حواليك', 'خدمات ومجتمع مدينة الشهداء والمنوفية',
       '<a class="iconbtn" href="#/search" aria-label="بحث">' + icon('search') + '</a>' +
       '<a class="iconbtn" href="#/profile" style="margin-inline-start:8px">' + avatar(me, 34) + '</a>') +
     '<div class="pad">' +
@@ -639,6 +649,7 @@ SCREENS.services = async function (r) {
     '<div class="pad">' +
     '<div class="searchbox" id="svcSearch">' + icon('search') + '<input id="qInput" placeholder="دور على خدمة أو اسم" value="' + esc(q) + '"></div>' +
     '<div class="chips hscroll" id="catChips"></div>' +
+    '<select class="select" id="areaFilter" style="margin-bottom:10px">' + areaOptions('كل المناطق', true) + '</select>' +
     '<div id="svcList"><div class="skeleton"></div></div></div>';
 
   const chips = [{ id: '', name: 'الكل' }].concat(S.cats);
@@ -656,7 +667,8 @@ SCREENS.services = async function (r) {
 
   function filter() {
     const term = (input.value || '').trim().toLowerCase();
-    const list = all.filter((s) => (!cat || s.category === cat) && (!term || (s.name + ' ' + (s.description || '') + ' ' + (s.area || '') + ' ' + catName(s.category)).toLowerCase().includes(term)));
+    const af = ($('#areaFilter') || {}).value || '';
+    const list = all.filter((s) => (!cat || s.category === cat) && (!af || af === 'كل المناطق' || s.area === af) && (!term || (s.name + ' ' + (s.description || '') + ' ' + (s.area || '') + ' ' + catName(s.category)).toLowerCase().includes(term)));
     $('#svcList').innerHTML = list.length ? list.map((s) => {
       const st = stats[s.id] || { ratings_count: 0, avg_stars: 0 };
       return '<a class="pcard" href="#/service/' + s.id + '">' +
@@ -665,6 +677,7 @@ SCREENS.services = async function (r) {
         '<span class="stars">' + starRow(st.avg_stars) + ' <em>' + (st.ratings_count || 0) + ' تقييم</em></span></div></a>';
     }).join('') : emptyBlock('مفيش نتايج', 'جرب كلمة تانية أو اختار قسم مختلف.', 'اعرض كل الخدمات', '#/services');
   }
+  $('#areaFilter').onchange = filter;
   filter();
 };
 
@@ -872,7 +885,7 @@ SCREENS.market = async function (r) {
   view().innerHTML = appbar('سوق حواليك', 'بيع واشتري من اللي حواليك',
       '<a class="iconbtn" href="#/add">' + icon('plus') + '</a>') +
     '<div class="pad"><div class="searchbox"><input id="mq" placeholder="بتدور على حاجة في السوق؟"></div>' +
-    '<div class="chips hscroll" id="mChips"></div><div id="mList"><div class="skeleton"></div></div></div>';
+    '<div class="chips hscroll" id="mChips"></div><select class="select" id="mArea" style="margin-bottom:10px">' + areaOptions('كل المناطق', true) + '</select><div id="mList"><div class="skeleton"></div></div></div>';
   const chips = [{ id: '', name: 'الكل' }].concat(S.cats);
   $('#mChips').innerHTML = chips.map((c) => '<button class="chip' + (cat === c.id ? ' on' : '') + '" data-cat="' + c.id + '">' + esc(c.name) + '</button>').join('');
   $('#mChips').querySelectorAll('[data-cat]').forEach((b) => { b.onclick = () => go('#/market' + (b.dataset.cat ? '?cat=' + encodeURIComponent(b.dataset.cat) : '')); });
@@ -880,11 +893,13 @@ SCREENS.market = async function (r) {
   const all = data || [];
   const paint = () => {
     const term = ($('#mq').value || '').trim().toLowerCase();
-    const list = all.filter((l) => (!cat || l.category === cat) && (!term || (l.title + ' ' + (l.description || '') + ' ' + (l.area || '')).toLowerCase().includes(term)));
+    const af = ($('#mArea') || {}).value || '';
+    const list = all.filter((l) => (!cat || l.category === cat) && (!af || af === 'كل المناطق' || l.area === af) && (!term || (l.title + ' ' + (l.description || '') + ' ' + (l.area || '')).toLowerCase().includes(term)));
     $('#mList').innerHTML = list.length ? '<div class="mgrid">' + list.map(listingCard).join('') + '</div>'
       : emptyBlock('مفيش حاجة هنا لسه', 'اعرض حاجتك للبيع أو استنى أول إعلان.', 'أضف إعلان', '#/add');
   };
   $('#mq').oninput = paint;
+  $('#mArea').onchange = paint;
   paint();
 };
 
@@ -1049,7 +1064,7 @@ SCREENS.add = async function (r) {
     form.innerHTML = '<label class="label">عنوان الإعلان</label><input class="input" id="lTitle" placeholder="مثال: دراجة هوائية">' +
       '<label class="label">السعر (اختياري)</label><input class="input" id="lPrice" type="number" inputmode="numeric" placeholder="1200">' +
       '<label class="label">القسم</label><select class="select" id="lCat">' + S.cats.map((c) => '<option value="' + c.id + '">' + esc(c.name) + '</option>').join('') + '</select>' +
-      '<label class="label">المنطقة</label><input class="input" id="lArea" value="' + esc((S.me && S.me.area) || '') + '">' +
+      '<label class="label">المنطقة</label><select class="select" id="lArea">' + areaOptions((S.me && S.me.area) || DEFAULT_AREA) + '</select>' +
       '<label class="label">الوصف</label><textarea class="textarea" id="lDesc" placeholder="حالة الحاجة، السعر قابل للتفاوض؟"></textarea>' +
       photoPicker('lPhoto', false) +
       '<button class="btn mt6" id="lGo">انشر الإعلان</button><div class="err" id="lErr" hidden></div>';
@@ -1101,7 +1116,7 @@ SCREENS.add = async function (r) {
   } else {
     form.innerHTML = '<label class="label">اسم الوظيفة</label><input class="input" id="jTitle" placeholder="مثال: عامل مخبز">' +
       '<label class="label">المرتب (اختياري)</label><input class="input" id="jSalary" placeholder="مثال: 6000 في الشهر">' +
-      '<label class="label">المنطقة</label><input class="input" id="jArea" value="' + esc((S.me && S.me.area) || '') + '">' +
+      '<label class="label">المنطقة</label><select class="select" id="jArea">' + areaOptions((S.me && S.me.area) || DEFAULT_AREA) + '</select>' +
       '<label class="label">رقم التواصل (اختياري)</label><input class="input" id="jPhone" type="tel" inputmode="tel" dir="ltr">' +
       '<label class="label">التفاصيل</label><textarea class="textarea" id="jDesc" placeholder="الشغل بيعمل إيه، المواعيد، الشروط"></textarea>' +
       '<button class="btn mt6" id="jGo">انشر الوظيفة</button><div class="err" id="jErr" hidden></div>';
@@ -1188,13 +1203,14 @@ SCREENS.profile = async function () {
 
   const uid = S.session.user.id;
   const [rq, sv, ls] = await Promise.all([
-    sb.from('requests').select('id', { count: 'exact', head: true }).eq('user_id', uid),
-    sb.from('services').select('id', { count: 'exact', head: true }).eq('owner_id', uid),
-    sb.from('listings').select('id', { count: 'exact', head: true }).eq('owner_id', uid)
+    sb.from('requests').select('id').eq('user_id', uid),
+    sb.from('services').select('id').eq('owner_id', uid),
+    sb.from('listings').select('id').eq('owner_id', uid)
   ]);
-  $('#stReq').textContent = rq.count || 0;
-  $('#stSvc').textContent = sv.count || 0;
-  $('#stLst').textContent = ls.count || 0;
+  const setTxt = (sel, n) => { const el = $(sel); if (el) el.textContent = n; };
+  setTxt('#stReq', (rq.data || []).length);
+  setTxt('#stSvc', (sv.data || []).length);
+  setTxt('#stLst', (ls.data || []).length);
 
   $('#outBtn').onclick = async () => { await sb.auth.signOut(); S.me = null; go('#/auth'); };
   $('#editBtn').onclick = () => editProfile();
@@ -1218,7 +1234,7 @@ function editProfile() {
   const me = S.me || {};
   const w = sheet('<h3>تعديل بياناتي</h3><div class="form">' +
     '<label class="label">الاسم</label><input class="input" id="eName" value="' + esc(me.full_name || '') + '">' +
-    '<label class="label">المنطقة</label><input class="input" id="eArea" value="' + esc(me.area || '') + '">' +
+    '<label class="label">المنطقة</label><select class="select" id="eArea">' + areaOptions(me.area || DEFAULT_AREA) + '</select>' +
     '<label class="label">رقم الموبايل</label><input class="input" id="ePhone" type="tel" inputmode="tel" dir="ltr" value="' + esc(me.phone || '') + '">' +
     '<label class="label">نبذة عنك</label><textarea class="textarea" id="eBio">' + esc(me.bio || '') + '</textarea>' +
     '<button class="btn" id="eSave">حفظ</button></div>');
@@ -1269,7 +1285,7 @@ SCREENS.newservice = async function (r) {
     '<label class="label">اسم الخدمة أو المحل</label><input class="input" id="sName" value="' + esc(s.name || '') + '" placeholder="مثال: كريم للتكييف">' +
     '<label class="label">القسم</label><select class="select" id="sCat">' + S.cats.map((c) => '<option value="' + c.id + '"' + (s.category === c.id ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') + '</select>' +
     '<label class="label">الوصف</label><textarea class="textarea" id="sDesc" placeholder="بتقدم إيه بالظبط">' + esc(s.description || '') + '</textarea>' +
-    '<label class="label">المنطقة</label><input class="input" id="sArea" value="' + esc(s.area || (S.me && S.me.area) || '') + '">' +
+    '<label class="label">المنطقة</label><select class="select" id="sArea">' + areaOptions(s.area || (S.me && S.me.area) || DEFAULT_AREA) + '</select>' +
     '<label class="label">رقم التواصل</label><input class="input" id="sPhone" type="tel" inputmode="tel" dir="ltr" value="' + esc(s.phone || (S.me && S.me.phone) || '') + '">' +
     '<label class="label">المواعيد</label><input class="input" id="sHours" value="' + esc(s.hours || '') + '" placeholder="مثال: من ١٠ ص لـ ١٠ م">' +
     '<label class="label">سنين الخبرة</label><input class="input" id="sExp" value="' + esc(s.experience || '') + '" placeholder="مثال: ٥ سنين">' +

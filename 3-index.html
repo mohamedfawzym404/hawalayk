@@ -236,6 +236,8 @@ img{max-width:100%;display:block}
 .need span{display:block;font-size:12px;color:#8497A8;margin-top:2px}
 .wabtn{flex:0 0 auto;background:#25D366;color:#fff;border-radius:10px;padding:7px 12px;font-size:12.5px;font-weight:800;text-decoration:none}
 .share-wa{margin-inline-start:10px;background:#25D366;color:#fff;border-radius:10px;padding:5px 10px;font-size:12px;font-weight:800;text-decoration:none}
+.ratebtn{display:inline-block;margin-top:6px;background:#EAF6FE;color:#0C86D6;border-radius:10px;padding:6px 12px;font-size:12.5px;font-weight:800;cursor:pointer}
+.pcard .pbody a{text-decoration:none;color:inherit}
 
 </style>
 </head>
@@ -385,6 +387,30 @@ function netInit() {
   window.addEventListener('online', upd);
   window.addEventListener('offline', upd);
 }
+async function quickRate(serviceId) {
+  if (!S.session) { go('#/auth'); return; }
+  const { data: mine } = await sb.from('ratings').select('stars,comment').eq('service_id', serviceId).eq('rater_id', S.session.user.id).maybeSingle();
+  const v = await rateSheet(mine ? mine.stars : 0, mine ? mine.comment : '');
+  if (!v) return;
+  const { error } = await sb.from('ratings').upsert({ service_id: serviceId, rater_id: S.session.user.id, stars: v.stars, comment: v.comment || '' }, { onConflict: 'service_id,rater_id' });
+  if (error) { toast(error.message.indexOf('policy') > -1 ? 'مش مسموح تقيّم الخدمة دي' : 'مش عارف أسجل التقييم'); return; }
+  toast('اتسجل تقييمك');
+  route();
+}
+
+document.addEventListener('click', async function (e) {
+  var rb = e.target && e.target.closest ? e.target.closest('[data-rate]') : null;
+  if (rb) { e.preventDefault(); e.stopPropagation(); await quickRate(rb.getAttribute('data-rate')); return; }
+});
+
+document.addEventListener('click', function (e) {
+  var el = e.target && e.target.closest ? e.target.closest('[data-nav]') : null;
+  if (!el) return;
+  if (e.target.closest && e.target.closest('[data-nonav]')) return;
+  e.preventDefault();
+  go(el.getAttribute('data-nav'));
+});
+
 function vbadge() { return ' <span class="vbadge">\u2713 \u0645\u0648\u062b\u0651\u0642</span>'; }
 function pinChip() { return ' <span class="pinchip">\ud83d\udccc \u0645\u062b\u0628\u0651\u062a</span>'; }
 
@@ -695,7 +721,7 @@ SCREENS.home = async function () {
 
   const [svc, posts, lst] = await Promise.all([
     sb.from('services').select('id,category,name,area,photo_url,owner_id,profiles:owner_id(is_verified)').eq('is_active', true).order('created_at', { ascending: false }).limit(4),
-    sb.from('posts').select('id,body,photos,created_at,author_id,is_pinned,profiles:author_id(full_name,avatar_url)').order('is_pinned', { ascending: false }).order('created_at', { ascending: false }).limit(3),
+    sb.from('posts').select('id,body,photos,created_at,author_id,is_pinned,profiles:author_id(full_name,avatar_url,is_verified)').order('is_pinned', { ascending: false }).order('created_at', { ascending: false }).limit(3),
     sb.from('listings').select('id,title,price,photo_url,area,category').eq('status', 'active').order('created_at', { ascending: false }).limit(4)
   ]);
 
@@ -716,7 +742,7 @@ SCREENS.home = async function () {
   if (emg) emg.innerHTML = '<b>أرقام مهمة</b><div class="emgrow">' + EMG.map(function (e) {
     return '<a href="tel:' + e[1] + '"><b>' + e[1] + '</b><span>' + e[0] + '</span></a>';
   }).join('') + '</div>';
-  const needsQ = await sb.from('requests').select('id,title,area,category,created_at,user_id,profiles:user_id(full_name,phone)').eq('status', 'new').order('created_at', { ascending: false }).limit(6);
+  const needsQ = await sb.from('requests').select('id,title,area,category,created_at,user_id,profiles:user_id(full_name,phone,is_verified)').eq('status', 'new').order('created_at', { ascending: false }).limit(6);
   const needs = needsQ.data || [];
   if (needs.length) {
     var ns = $('#needsSection'); if (ns) ns.hidden = false;
@@ -725,7 +751,7 @@ SCREENS.home = async function () {
       var prof = n.profiles || {};
       var ph = waPhone(prof.phone);
       var msg = 'حواليك: ' + n.title + (n.area ? ' — ' + n.area : '');
-      return '<div class="need"><div><b>' + esc(n.title) + '</b><span>' + esc(n.area || '') + (n.category ? ' · ' + esc(catName(n.category)) : '') + (prof.full_name ? ' · ' + esc(prof.full_name) : '') + '</span></div>' +
+      return '<div class="need"><div><b>' + esc(n.title) + '</b><span>' + esc(n.area || '') + (n.category ? ' · ' + esc(catName(n.category)) : '') + (prof.full_name ? ' · ' + esc(prof.full_name) + (prof.is_verified ? vbadge() : '') : '') + '</span></div>' +
         (ph ? '<a class="wabtn" href="https://wa.me/' + ph + '?text=' + encodeURIComponent(msg) + '" target="_blank" rel="noopener">واتساب</a>' : '') + '</div>';
     }).join('');
   }
@@ -801,7 +827,7 @@ SCREENS.service = async function (r) {
   view().innerHTML = appbar('جاري التحميل') + '<div class="pad"><div class="skeleton"></div><div class="skeleton"></div></div>';
   const { data: s, error } = await sb.from('services').select('*, profiles:owner_id(id,full_name,avatar_url,area,bio,is_verified)').eq('id', id).maybeSingle();
   if (error || !s) { view().innerHTML = appbar('مش موجود') + '<div class="pad">' + emptyBlock('الخدمة مش موجودة', 'يمكن صاحبها شالها.', 'ارجع للخدمات', '#/services') + '</div>'; return; }
-  const { data: ratings } = await sb.from('ratings').select('id,stars,comment,created_at,rater_id,profiles:rater_id(full_name,avatar_url)').eq('service_id', id).order('created_at', { ascending: false });
+  const { data: ratings } = await sb.from('ratings').select('id,stars,comment,created_at,rater_id,profiles:rater_id(full_name,avatar_url,is_verified)').eq('service_id', id).order('created_at', { ascending: false });
   const rs = ratings || [];
   const avg = rs.length ? rs.reduce((a, x) => a + x.stars, 0) / rs.length : 0;
   const mine = rs.find((x) => x.rater_id === (S.session && S.session.user.id));
@@ -826,7 +852,7 @@ SCREENS.service = async function (r) {
       '<div><span>المنطقة</span><b>' + esc(s.area || 'غير محدد') + '</b></div>' +
       '<div><span>المواعيد</span><b>' + esc(s.hours || 'اتفق معاه') + '</b></div>' +
       '<div><span>الخبرة</span><b>' + esc(s.experience || 'غير محدد') + '</b></div>' +
-      '<div><span>صاحب الخدمة</span><b>' + esc((s.profiles && s.profiles.full_name) || 'مستخدم') + '</b></div>' +
+      '<div><span>صاحب الخدمة</span><b>' + esc((s.profiles && s.profiles.full_name) || 'مستخدم') + ((s.profiles && s.profiles.is_verified) ? vbadge() : '') + '</b></div>' +
     '</div></div>' +
     '<div class="card pad mt6"><div class="section-head"><h3>التقييمات (' + rs.length + ')</h3></div>' +
       (isOwner ? '<p class="fineprint">مش مسموح تقيّم خدمتك بنفسك.</p>' :
@@ -839,7 +865,7 @@ SCREENS.service = async function (r) {
 
   $('#ratingsList').innerHTML = rs.length ? rs.map((x) =>
     '<div class="review"><div class="row" style="gap:10px;align-items:center">' + avatar(x.profiles || {}, 34) +
-    '<div style="flex:1"><b>' + esc((x.profiles && x.profiles.full_name) || 'مستخدم') + '</b><span class="muted" style="display:block;font-size:11.5px">' + timeAgo(x.created_at) + '</span></div>' +
+    '<div style="flex:1"><b>' + esc((x.profiles && x.profiles.full_name) || 'مستخدم') + ((x.profiles && x.profiles.is_verified) ? vbadge() : '') + '</b><span class="muted" style="display:block;font-size:11.5px">' + timeAgo(x.created_at) + '</span></div>' +
     '<span class="stars">' + starRow(x.stars) + '</span></div>' +
     (x.comment ? '<p>' + esc(x.comment) + '</p>' : '') + '</div>').join('')
     : '<p class="muted">لسه مفيش تقييمات. أول تقييم بيساعد الناس تعرف الخدمة كويسة ولا لأ.</p>';
@@ -911,14 +937,14 @@ netInit();
 function postCard(p, compact) {
   const prof = p.profiles || {};
   const photos = p.photos || [];
-  return '<div class="post card">' +
-    '<div class="post-head">' + avatar(prof, 40) +
-      '<div style="flex:1;min-width:0"><b>' + esc(prof.full_name || 'مستخدم') + (p.is_pinned ? pinChip() : '') + '</b><span>' + timeAgo(p.created_at) + '</span></div>' +
+  return '<div class="post card" data-nav="#/post/' + p.id + '" role="link" tabindex="0">' +
+    '<div class="post-head">' + '<span data-nav="#/user/' + p.author_id + '" style="display:inline-flex">' + avatar(prof, 40) + '</span>' +
+      '<div style="flex:1;min-width:0" data-nav="#/user/' + p.author_id + '"><b>' + esc(prof.full_name || 'مستخدم') + (prof.is_verified ? vbadge() : '') + (p.is_pinned ? pinChip() : '') + '</b><span>' + timeAgo(p.created_at) + '</span></div>' +
     '</div>' +
     (p.body ? '<p class="post-body">' + esc(p.body) + '</p>' : '') +
     (photos.length ? '<div class="photogrid n' + Math.min(photos.length, 4) + '">' + photos.slice(0, 4).map((u) => '<img src="' + esc(u) + '" alt="" loading="lazy">').join('') + '</div>' : '') +
-    (compact ? '' : '<div class="post-foot"><a class="link-more" href="#/post/' + p.id + '">التعليقات والتفاصيل</a>' +
-      '<a class="share-wa" target="_blank" rel="noopener" href="' + waLink((p.body || 'منشور على حواليك').slice(0, 120) + ' — ' + location.origin + location.pathname + '#/post/' + p.id) + '">واتساب</a></div>') +
+    (compact ? '' : '<div class="post-foot"><a class="link-more" data-nonav="1" href="#/post/' + p.id + '">التعليقات والتفاصيل</a>' +
+      '<a data-nonav="1" class="share-wa" target="_blank" rel="noopener" href="' + waLink((p.body || 'منشور على حواليك').slice(0, 120) + ' — ' + location.origin + location.pathname + '#/post/' + p.id) + '">واتساب</a></div>') +
     '</div>';
 }
 
@@ -996,7 +1022,7 @@ SCREENS.incoming = async function () {
   view().innerHTML = appbar('طلبات واردة', 'طلبات الناس على خدماتك', '') + '<div class="pad"><div id="incList"><div class="skeleton"></div></div></div>';
   const ST = { new: 'جديد', contacted: 'تم التواصل', in_progress: 'جاري التنفيذ', done: 'مكتمل', cancelled: 'ملغي' };
   const { data, error } = await sb.from('requests')
-    .select('*, services:service_id!inner(name,owner_id), profiles:user_id(full_name,avatar_url,area)')
+    .select('*, services:service_id!inner(name,owner_id), profiles:user_id(full_name,avatar_url,area,is_verified)')
     .eq('services.owner_id', S.session.user.id)
     .order('created_at', { ascending: false });
   const rows = data || [];
@@ -1005,7 +1031,7 @@ SCREENS.incoming = async function () {
   if (error) { el.innerHTML = '<p class="muted">' + esc(error.message) + '</p>'; return; }
   el.innerHTML = rows.length ? rows.map((x) =>
     '<div class="card pad mt6"><div class="row" style="justify-content:space-between"><b>' + esc(x.title) + '</b><span class="st ' + x.status + '">' + (ST[x.status] || x.status) + '</span></div>' +
-    '<p class="muted" style="margin-top:6px">' + esc(catName(x.category)) + ' · ' + esc((x.profiles && x.profiles.full_name) || 'مستخدم') + (x.area ? ' · ' + esc(x.area) : '') + '</p>' +
+    '<p class="muted" style="margin-top:6px">' + esc(catName(x.category)) + ' · ' + esc((x.profiles && x.profiles.full_name) || 'مستخدم') + ((x.profiles && x.profiles.is_verified) ? vbadge() : '') + (x.area ? ' · ' + esc(x.area) : '') + '</p>' +
     (x.description ? '<p style="margin-top:8px">' + esc(x.description) + '</p>' : '') +
     '<div class="row mt6" style="flex-wrap:wrap;gap:6px">' +
       ['contacted','in_progress','done'].map((s) => '<button class="btn ghost" style="flex:1;padding:10px;font-size:12.5px" data-set="' + x.id + '|' + s + '">' + ST[s] + '</button>').join('') +
@@ -1050,7 +1076,7 @@ SCREENS.market = async function (r) {
 };
 
 SCREENS.listing = async function (r) {
-  const { data: l } = await sb.from('listings').select('*, profiles:owner_id(id,full_name,avatar_url)').eq('id', r.id).maybeSingle();
+  const { data: l } = await sb.from('listings').select('*, profiles:owner_id(id,full_name,avatar_url,is_verified)').eq('id', r.id).maybeSingle();
   if (!l) { view().innerHTML = appbar('مش موجود') + '<div class="pad">' + emptyBlock('الإعلان مش موجود', 'يمكن اتباع.', 'السوق', '#/market') + '</div>'; return; }
   const mine = S.me && l.owner_id === S.me.id;
   view().innerHTML = appbar(l.title, catName(l.category)) +
@@ -1060,7 +1086,7 @@ SCREENS.listing = async function (r) {
     '<p class="muted" style="margin-top:4px">' + (l.area ? esc(l.area) + ' · ' : '') + timeAgo(l.created_at) + '</p>' +
     (l.description ? '<p style="margin-top:10px">' + esc(l.description) + '</p>' : '') + '</div>' +
     '<div class="card pad mt6"><div class="row" style="gap:10px;align-items:center">' + avatar(l.profiles || {}, 42) +
-      '<div style="flex:1"><b>' + esc((l.profiles && l.profiles.full_name) || 'مستخدم') + '</b><span class="muted" style="display:block;font-size:12px">صاحب الإعلان</span></div></div>' +
+      '<div style="flex:1"><b>' + esc((l.profiles && l.profiles.full_name) || 'مستخدم') + ((l.profiles && l.profiles.is_verified) ? vbadge() : '') + '</b><span class="muted" style="display:block;font-size:12px">صاحب الإعلان</span></div></div>' +
       (mine ? '<button class="btn ghost mt6" id="markSold">' + (l.status === 'sold' ? 'رجّع الإعلان متاح' : 'علّمه اتباع') + '</button>' +
               '<button class="btn ghost mt6" id="delListing">امسح الإعلان</button>'
             : '<button class="btn mt6" id="msgSeller">كلم صاحب الإعلان</button>') +
@@ -1085,22 +1111,22 @@ SCREENS.community = async function () {
   view().innerHTML = appbar('المجتمع', 'الناس والكلام حواليك',
       '<a class="iconbtn" href="#/add?type=post">' + icon('plus') + '</a>') +
     '<div class="pad"><div id="feed"><div class="skeleton"></div></div></div>';
-  const { data } = await sb.from('posts').select('id,body,photos,created_at,author_id,is_pinned,profiles:author_id(full_name,avatar_url)').order('is_pinned', { ascending: false }).order('created_at', { ascending: false }).limit(50);
+  const { data } = await sb.from('posts').select('id,body,photos,created_at,author_id,is_pinned,profiles:author_id(full_name,avatar_url,is_verified)').order('is_pinned', { ascending: false }).order('created_at', { ascending: false }).limit(50);
   const rows = data || [];
   $('#feed').innerHTML = rows.length ? rows.map((p) => postCard(p, false)).join('')
     : emptyBlock('المجتمع فاضي', 'اكتب أول منشور، ولو حابب ارفع صور معاه.', 'اكتب منشور', '#/add?type=post');
 };
 
 SCREENS.post = async function (r) {
-  const { data: p } = await sb.from('posts').select('*, profiles:author_id(full_name,avatar_url)').eq('id', r.id).maybeSingle();
+  const { data: p } = await sb.from('posts').select('*, profiles:author_id(full_name,avatar_url,is_verified)').eq('id', r.id).maybeSingle();
   if (!p) { view().innerHTML = appbar('مش موجود') + '<div class="pad">' + emptyBlock('المنشور مش موجود', 'يمكن اتمسح.', 'المجتمع', '#/community') + '</div>'; return; }
-  const { data: cs } = await sb.from('comments').select('*, profiles:author_id(full_name,avatar_url)').eq('post_id', p.id).order('created_at');
+  const { data: cs } = await sb.from('comments').select('*, profiles:author_id(full_name,avatar_url,is_verified)').eq('post_id', p.id).order('created_at');
   const comments = cs || [];
   const minePost = S.me && p.author_id === S.me.id;
   view().innerHTML = appbar('المنشور', '', minePost ? '<button class="iconbtn" id="delPost" aria-label="مسح">' + icon('trash') + '</button>' : '') + '<div class="pad">' + postCard(p, true) +
     '<div class="card pad mt6"><h3>التعليقات (' + comments.length + ')</h3><div id="cmts" class="mt6">' +
     (comments.length ? comments.map((c) => '<div class="review"><div class="row" style="gap:10px;align-items:center">' + avatar(c.profiles || {}, 32) +
-      '<div style="flex:1"><b>' + esc((c.profiles && c.profiles.full_name) || 'مستخدم') + '</b><span class="muted" style="display:block;font-size:11.5px">' + timeAgo(c.created_at) + '</span></div></div>' +
+      '<div style="flex:1"><b>' + esc((c.profiles && c.profiles.full_name) || 'مستخدم') + ((c.profiles && c.profiles.is_verified) ? vbadge() : '') + '</b><span class="muted" style="display:block;font-size:11.5px">' + timeAgo(c.created_at) + '</span></div></div>' +
       '<p>' + esc(c.body) + '</p></div>').join('') : '<p class="muted">مفيش تعليقات، كن أول واحد.</p>') +
     '</div><div class="chat-input mt6"><input id="cInput" placeholder="اكتب تعليق"><button class="btn" id="cSend">' + icon('send') + '</button></div></div></div>';
   const send = async () => {
@@ -1142,7 +1168,7 @@ SCREENS.messages = async function () {
   }
   const others = list.map((c) => (c.user_a === me ? c.user_b : c.user_a));
   const [{ data: profs }, { data: msgs }] = await Promise.all([
-    sb.from('profiles').select('id,full_name,avatar_url').in('id', others),
+    sb.from('profiles').select('id,full_name,avatar_url,is_verified').in('id', others),
     sb.from('messages').select('conversation_id,body,created_at,sender_id').in('conversation_id', list.map((c) => c.id)).order('created_at', { ascending: false }).limit(300)
   ]);
   const pmap = {}; (profs || []).forEach((p) => { pmap[p.id] = p; });
@@ -1151,7 +1177,7 @@ SCREENS.messages = async function () {
     const other = pmap[c.user_a === me ? c.user_b : c.user_a] || {};
     const lm = last[c.id];
     return '<a class="chat-row" href="#/chat/' + c.id + '">' + avatar(other, 46) +
-      '<div style="flex:1;min-width:0"><b>' + esc(other.full_name || 'مستخدم') + '</b><span>' + esc(lm ? lm.body : 'ابدأ المحادثة') + '</span></div>' +
+      '<div style="flex:1;min-width:0"><b>' + esc(other.full_name || 'مستخدم') + (other.is_verified ? vbadge() : '') + '</b><span>' + esc(lm ? lm.body : 'ابدأ المحادثة') + '</span></div>' +
       '<span class="chat-time">' + (lm ? timeAgo(lm.created_at) : '') + '</span></a>';
   }).join('');
 };
@@ -1162,7 +1188,7 @@ SCREENS.chat = async function (r) {
   if (!conv) { view().innerHTML = appbar('مش موجود') + '<div class="pad">' + emptyBlock('المحادثة مش موجودة', '', 'الرسائل', '#/messages') + '</div>'; return; }
   const me = S.session.user.id;
   const otherId = conv.user_a === me ? conv.user_b : conv.user_a;
-  const { data: other } = await sb.from('profiles').select('id,full_name,avatar_url').eq('id', otherId).maybeSingle();
+  const { data: other } = await sb.from('profiles').select('id,full_name,avatar_url,is_verified').eq('id', otherId).maybeSingle();
   view().innerHTML = appbar((other && other.full_name) || 'محادثة', '', '') +
     '<div class="chat-body" id="chatBody"><div class="skeleton"></div></div>' +
     '<div class="chat-input"><input id="msgInput" placeholder="اكتب رسالة"><button class="btn" id="msgSend">' + icon('send') + '</button></div>';
@@ -1298,7 +1324,7 @@ SCREENS.add = async function (r) {
 
 SCREENS.jobs = async function () {
   view().innerHTML = appbar('الوظائف', 'شغل حواليك', '<a class="iconbtn" href="#/add?type=job">' + icon('plus') + '</a>') + '<div class="pad"><div id="jobs"><div class="skeleton"></div></div></div>';
-  const { data } = await sb.from('jobs').select('*, profiles:owner_id(full_name,avatar_url)').order('created_at', { ascending: false }).limit(100);
+  const { data } = await sb.from('jobs').select('*, profiles:owner_id(full_name,avatar_url,is_verified)').order('created_at', { ascending: false }).limit(100);
   const rows = data || [];
   $('#jobs').innerHTML = rows.length ? rows.map((j) =>
     '<div class="card pad mt6"><b>' + esc(j.title) + '</b><p class="muted">' + esc(j.area || '') + (j.salary ? ' · ' + esc(j.salary) : '') + '</p>' +
@@ -1321,9 +1347,9 @@ SCREENS.search = async function (r) {
     const like = '%' + safe + '%';
     $('#sres').innerHTML = '<div class="skeleton"></div>';
     const [svc, lst, pst] = await Promise.all([
-      sb.from('services').select('id,name,category,area,photo_url').or('name.ilike.' + like + ',description.ilike.' + like).limit(20),
+      sb.from('services').select('id,name,category,area,photo_url,profiles:owner_id(is_verified)').or('name.ilike.' + like + ',description.ilike.' + like).limit(20),
       sb.from('listings').select('id,title,price,area,category,photo_url').ilike('title', like).limit(20),
-      sb.from('posts').select('id,body,photos,created_at,author_id,profiles:author_id(full_name,avatar_url)').ilike('body', like).limit(20)
+      sb.from('posts').select('id,body,photos,created_at,author_id,profiles:author_id(full_name,avatar_url,is_verified)').ilike('body', like).limit(20)
     ]);
     const out = [];
     if ((svc.data || []).length) out.push('<h3>خدمات</h3>' + svc.data.map((s) => '<a class="pcard" href="#/service/' + s.id + '"><div class="pthumb">' + (s.photo_url ? '<img src="' + esc(s.photo_url) + '" alt="">' : icon(catIcon(s.category), 'big')) + '</div><div class="pbody"><b>' + esc(s.name) + '</b><span>' + esc(catName(s.category)) + '</span></div></a>').join(''));
@@ -1511,6 +1537,47 @@ SCREENS.mylistings = async function () {
 };
 
 /* ---------- boot ---------- */
+SCREENS.user = async function (r) {
+  const id = r.id;
+  const { data: p } = await sb.from('profiles').select('id,full_name,avatar_url,area,bio,is_verified').eq('id', id).maybeSingle();
+  if (!p) { view().innerHTML = appbar('مش موجود') + '<div class="pad">' + emptyBlock('الحساب مش موجود', 'يمكن اتمسح.', 'المجتمع', '#/community') + '</div>'; return; }
+  const [sv, po, ls] = await Promise.all([
+    sb.from('services').select('id,name,category,area,photo_url').eq('owner_id', id).eq('is_active', true).limit(20),
+    sb.from('posts').select('id,body,photos,created_at,author_id,is_pinned,profiles:author_id(full_name,avatar_url,is_verified)').eq('author_id', id).order('created_at', { ascending: false }).limit(20),
+    sb.from('listings').select('id,title,price,photo_url,area,category').eq('owner_id', id).eq('status', 'active').limit(20)
+  ]);
+  const svc = sv.data || [], posts = po.data || [], lst = ls.data || [];
+  const isMe = S.me && S.me.id === id;
+  const stats = svc.length ? await serviceStats(svc.map((x) => x.id)) : {};
+  const totals = svc.reduce(function (a, x) { const st = stats[x.id] || { ratings_count: 0, avg_stars: 0 }; a.n += st.ratings_count || 0; a.sum += (st.avg_stars || 0) * (st.ratings_count || 0); return a; }, { n: 0, sum: 0 });
+  const avgAll = totals.n ? totals.sum / totals.n : 0;
+  const card = (s) => {
+    const st = stats[s.id] || { ratings_count: 0, avg_stars: 0 };
+    return '<div class="pcard">' +
+      '<a class="pthumb" href="#/service/' + s.id + '">' + (s.photo_url ? '<img src="' + esc(s.photo_url) + '" alt="">' : icon(catIcon(s.category), 'big')) + '</a>' +
+      '<div class="pbody"><a href="#/service/' + s.id + '"><b>' + esc(s.name) + '</b><span>' + esc(catName(s.category)) + (s.area ? ' · ' + esc(s.area) : '') + '</span></a>' +
+      '<span class="stars">' + starRow(st.avg_stars) + ' <em>' + (st.ratings_count || 0) + ' تقييم</em></span>' +
+      (!isMe ? '<span class="ratebtn" data-rate="' + s.id + '">قيّم ★</span>' : '') + '</div></div>';
+  };
+  view().innerHTML = appbar(p.full_name || 'حساب') + '<div class="pad">' +
+    '<div class="card pad profile-head"><div class="row" style="gap:14px;align-items:center">' + avatar(p, 66) +
+    '<div style="flex:1;min-width:0"><h2>' + esc(p.full_name || 'مستخدم') + (p.is_verified ? vbadge() : '') + '</h2>' +
+    '<p class="muted">' + esc(p.area || 'المنطقة مش محددة') + '</p>' +
+    '<div class="rating-summary"><b>' + (avgAll ? avgAll.toFixed(1) : 'جديد') + '</b>' + starRow(avgAll) + '<span>' + totals.n + ' تقييم</span></div></div></div>' +
+    (p.bio ? '<p style="margin-top:12px">' + esc(p.bio) + '</p>' : '') +
+    (!isMe ? '<button class="btn mt6" id="msgUser">' + icon('chat') + ' رسالة</button>' : '') +
+    '</div>' +
+    '<div class="section"><div class="section-head"><h2>خدماته (' + svc.length + ')</h2></div>' +
+    (svc.length ? svc.map(card).join('') : '<p class="muted">مفيش خدمات ظاهرة.</p>') + '</div>' +
+    '<div class="section"><div class="section-head"><h2>منشوراته (' + posts.length + ')</h2></div>' +
+    (posts.length ? posts.map((x) => postCard(x, true)).join('') : '<p class="muted">مفيش منشورات.</p>') + '</div>' +
+    '<div class="section"><div class="section-head"><h2>إعلاناته (' + lst.length + ')</h2></div>' +
+    (lst.length ? '<div class="mgrid">' + lst.map(listingCard).join('') + '</div>' : '<p class="muted">مفيش إعلانات.</p>') + '</div>' +
+    '</div>';
+  const mb = $('#msgUser');
+  if (mb) mb.onclick = () => startChat(id, p.full_name);
+};
+
 window.addEventListener('hashchange', () => { if (S.ready) route(); });
 document.addEventListener('DOMContentLoaded', () => { boot().catch((e) => { console.error(e); }); });
 </script>
